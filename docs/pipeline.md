@@ -17,8 +17,8 @@ from outside that it keeps running and that the data stays complete and fresh.
 
 ```mermaid
 flowchart LR
-    cron["cron · daily 08:30<br/>ops/run_pipeline.sh"] --> runner
-    cron2["cron · daily 09:30<br/>ops/monitor.sh"] --> monitor
+    cron["cron · daily 08:00<br/>ops/run_pipeline.sh"] --> runner
+    cron2["cron · daily 09:00<br/>ops/monitor.sh"] --> monitor
 
     subgraph runner["src/run_pipeline.py --run-time T (lock: data/pipeline.lock)"]
         direction LR
@@ -137,11 +137,11 @@ confounder, F-10). `clean.py` adds the column to a database built by an older ve
 
 ### Schedule — *Elif*
 
-The pipeline runs **once a day at 08:30 local time** (Europe/Istanbul, 05:30Z), and the monitor runs
-60 minutes later at 09:30, because a normal run takes about 25 minutes (section 4). NeoWs data changes about once a day, so one run a day picks up every change.
+The pipeline runs **once a day at 08:00 local time** (Europe/Istanbul, 05:00Z), and the monitor runs
+60 minutes later at 09:00, because a normal run takes about 25 minutes (section 4). NeoWs data changes about once a day, so one run a day picks up every change.
 One run is about 350 requests, well under the 1,000 requests per hour that one API key allows. The run
-is at 08:30 rather than on the hour, to stay away from the top-of-the-hour load. The laptop has to be
-awake from 08:30 to 09:30. A day it is not awake at 08:30 is a missed run: the monitor reports it, and the next run catches up
+is at 08:00, a time the laptop can be kept on. The laptop has to be
+awake from 08:00 to 09:00. A day it is not awake at 08:00 is a missed run: the monitor reports it, and the next run catches up
 on the data (section 2).
 
 ## 3. Operations
@@ -211,9 +211,9 @@ FROM pipeline_run p GROUP BY run_id ORDER BY MIN(started_at) DESC LIMIT 10;
 
 | Check | ALARM when | Threshold and reason |
 |---|---|---|
-| Last success | no run with all four steps at exit 0 within the limit | 48 h = 2 × the daily interval: two runs missed or failed in a row |
+| Last success | a scheduled run failed and no full run has succeeded since, or no run with all four steps at exit 0 within the limit | at once for a failure; 48 h = 2 × the daily interval: two runs missed or failed in a row |
 | Gaps | two consecutive scheduled runs in the last 7 days are more than the limit apart | 36 h = the 24 h interval + 12 h slack for a late start or a slow ingest, so one missed run (a 48 h gap) raises it |
-| Completeness | a day in the last 7 has no feed file covering it | 7 days, because one NeoWs feed request covers at most 7 days |
+| Completeness | a day in the last 7 has no feed file covering it that is loaded in the database (retrieved no later than the newest `retrieved_at`) | 7 days, because one NeoWs feed request covers at most 7 days |
 | Freshness | the newest `retrieved_at` in `asteroids`, `orbits` or `approaches` is older than the limit | 36 h = one interval + 12 h slack |
 
 The thresholds are constants at the top of `src/monitor.py`, each with its reason as a comment.
@@ -243,7 +243,7 @@ run_id   | run_time          | step                  | exit_code | detail
 
 _After 7 days of scheduled runs, this section will be completed. The schedule was installed on 2026-11-28 (the first
 version pointed to an old path and never ran; it was fixed the same day). It was then changed from twice
-a day to once a day at 08:30, so the first scheduled run is 2026-11-29 08:30._
+a day to once a day at 08:30, so the first scheduled run is 2026-11-29 08:30. From 2026-11-30 the run is at 08:00._
 
 First scheduled run, `30771b05`, run time 2026-11-29T05:30Z: all four steps exit 0, 351 requests saved
 (250 browse, 1 feed, 100 lookup), 0 failed requests, 40 approaches in the feed.
@@ -259,10 +259,59 @@ First scheduled run, `30771b05`, run time 2026-11-29T05:30Z: all four steps exit
 although the pipeline was healthy. At 05:54Z, after the run, it was 4/4 PASS. A 20-minute offset is
 shorter than a normal run, so the monitor was moved to 09:30 the same day.
 
+**Second scheduled run, a real failure.** `286faa19`, run time 2026-11-30T05:00Z, the first live run of the
+self-healing ingest. Nothing was injected: the connection to NASA was reset during the lookups, the
+retries (2, 4 and 8 s) did not outlast it, and ingest exited 1. The runner stopped there, logged one row,
+and did not run load, clean or validate, so the database kept the previous day's data.
+
+```text
+run_id   | run_time          | step          | started  | finished | exit_code | detail
+286faa19 | 2026-11-30T05:00Z | src/ingest.py | 05:00:00 | 05:22:13 | 1         | SUMMARY files_written=255 records=143
+PIPELINE FAILED at src/ingest.py with exit code 1 · run 286faa19 · run time 2026-11-30T05:00Z
+```
+
+* The feed catch-up itself worked: 2026-11-01 to 11-22 were filled in and 11-28 to 11-30 fetched, in 5
+  requests of at most 7 days. These files are on disk and not in the database until the next load.
+* 293 files were written (250 browse, 5 feed, 38 lookup), but `SUMMARY` says 255: lookups are only counted
+  when all of them succeed.
+* The first automatic monitor run at the new time (06:00Z) printed 4/4 PASS. That is within its limits, but
+  no check reported a single failed run, and Completeness passed on feed files that were not loaded. Both
+  were fixed in `monitor.py` the same day. On the same state (2026-11-30T08:31Z) the fixed monitor printed:
+
+```text
+[ALARM] Last success: scheduled run 286faa19 (2026-11-30T05:00Z) failed at src/ingest.py with exit code 1 and no full run has succeeded since; …
+[ALARM] Completeness: 1 of the last 7 days have no feed retrieval in the database: 2026-11-30 (landed, not loaded)
+MONITOR ALARM: 2 of 4 checks raised an ALARM
+```
+
+**Recovery.** A manual full run, `9ffb3f73` (run time 2026-11-30T08:31Z), finished with all four steps at exit 0:
+351 files, `rows_added=228` (106 asteroids, 122 approaches), and the feed files of the failed run loaded
+with it. The monitor was 4/4 PASS at 08:57Z. `validate.py` reported one WARN: `asteroid_clean.designation` is
+3.31% NULL, above the 2% limit, because the feed catch-up added asteroids that have no designation.
+
 ### Missed runs — *Elif*
 
-_After Rana's ingest change is merged: cron is turned off for two days, the monitor must raise an ALARM,
-and the next run must fill in the missing days. Completeness query before and after._
+The pipeline's cron line is off on 2026-12-01 and 2026-12-02 and comes back on 2026-12-03 at 08:00; the
+monitor's line stays on. The installed crontab was changed for the drill, not `ops/crontab.txt`.
+
+**Before**, 2026-11-30T08:58Z, after the last full run (`9ffb3f73`): 4/4 PASS, every one of the last 7 days
+covered by a loaded feed retrieval.
+
+**Day 1**, 2026-12-01, the monitor's own 09:00 run (no row in `pipeline_run` since 2026-11-30T08:56:58Z):
+
+```text
+MONITOR at 2026-12-01T06:00Z
+[PASS] Last success: last full successful run 2026-11-30T08:31Z (21.5 h before 2026-12-01T06:00Z; limit 48 h)
+[PASS] Gaps: 2 scheduled runs in the last 7 days, none more than 36 h apart
+[ALARM] Completeness: 1 of the last 7 days have no feed retrieval in the database: 2026-12-01
+[PASS] Freshness: newest retrieved_at per table, limit 36 h before 2026-12-01T06:00Z: asteroids 2026-11-30T08:56:49.746259Z (21.1 h); …
+MONITOR ALARM: 1 of 4 checks raised an ALARM
+```
+
+The missed run was reported one hour after it was due, by the monitor alone. Completeness raises it first; the
+other checks are still inside their limits.
+
+_Day 2 and the recovery on 2026-12-03 to be added._
 
 ### Monitor: each check made to ALARM on purpose — *Elif*
 
@@ -383,12 +432,17 @@ replaces a character it cannot encode instead of raising. Reproduced and re-test
   extreme value moves a group's median and MAD, and an old value can change from `ok` to `unusual_*` or back.
 * **Volume cannot judge the first runs.** With fewer than 3 earlier scheduled runs in the log, or for a manual run,
   `validate.py` only reports the row count (INFO); a drop in the first days would not raise a WARN.
-* **The laptop is the server.** If it is asleep at 08:30, that day has no run, because cron does not
+* **The laptop is the server.** If it is asleep at 08:00, that day has no run, because cron does not
   catch up on runs it missed. Ingest's catch-up covers the data, and the monitor's Gaps
   check reports the missed runs, but only once the laptop is awake again, because the monitor runs on
   the same machine.
 * **The Gaps check cannot see a gap that is still open.** It compares runs that exist. Until the next run,
   a stopped pipeline is caught by Last success, Completeness and Freshness instead.
+* **A run killed without a failing step raises no ALARM at once.** If the runner itself dies (power cut), the log has
+  no non-zero exit code, and only the 36 to 48 h limits catch it.
+* **Completeness infers loading from timestamps.** A file retrieved before the newest `retrieved_at` in the database
+  is taken as loaded; the rows themselves are not matched to the file.
+* **One lookup that keeps failing stops the whole run**, even when the feed was already saved (2026-11-30).
 * **A gap older than 30 days is not filled.** Ingest looks back 30 days and only warns about older gaps
   (2026-10-18 to 2026-10-31 on 2026-11-30), so that WARN appears in every run.
 * **The monitor can only raise an alarm in a log file.** `logs/monitor.log` has to be read; nothing
