@@ -65,6 +65,23 @@ flowchart LR
 
 **Observed retrieval timing.** Raw Feed files retrieved on October 17 and November 28 provide retrieval timestamps and the date ranges covered by the responses. These observations demonstrate retrieval and storage at those times, but they are not sufficient to measure NASA's data-update latency directly. Therefore, the 2-day overlap is documented as a design decision rather than an empirically established latency guarantee.
 
+**Event-to-retrieval time comparison.** To quantify the relationship between
+the event time described by Feed records and the retrieval time, we compared
+`close_approach_date_full` with the UTC retrieval timestamp encoded in each
+raw filename.
+
+| Feed snapshot | Records measured | Minimum difference | Median difference | Maximum difference |
+|---|---:|---:|---:|---:|
+| 2026-11-28 | 13 | -9.80 h | 17.07 h | 30.94 h |
+| 2026-11-30 | 22 | -17.48 h | 12.00 h | 50.80 h |
+
+Negative differences indicate that the file was retrieved before the
+predicted close-approach event. These measurements describe event-to-retrieval
+time, not NASA publication latency, because the Feed response does not
+provide a record publication timestamp. Therefore, they cannot establish a
+guaranteed update-latency window or prove that a 2-day overlap is sufficient.
+The overlap remains a conservative operational choice.
+
 ### Load strategy, version rule, cleaning and backfill — *Burak*
 
 | Decision | Our choice | Why |
@@ -435,7 +452,7 @@ run closed it; it stays in the 7-day window and clears after 2026-12-07T05:00Z. 
 | none (baseline) | 2026-11-29 05:54Z, right after the first scheduled run | 4/4 PASS, exit 0 |
 | Freshness | `--now 2026-11-30T18:00Z`, 36.1 h after the newest `retrieved_at`. At 17:30Z (35.6 h) it still passed | ALARM, exit 1 |
 | Last success | `--now 2026-12-01T06:00Z`, 48.5 h after the last successful run. At 05:30Z (48.0 h, exactly the limit) it still passed | ALARM, exit 1 |
-| Gaps | skip one scheduled run (cron line commented out for one slot). It compares runs that exist, so it can only raise the ALARM after the next run | _pending_ |
+| Gaps | Two scheduled runs were missed on 2026-12-01 and 2026-12-02. The next scheduled run on 2026-12-03 exposed a 72-hour gap. | ALARM, exit 1; verified in the 2026-12-03 monitor output |
 | Completeness | `--now 2026-11-30T17:30Z`: the only ALARM, because 2026-11-30 had not been fetched yet (real missed days: the missed-runs drill) | ALARM, exit 1 |
 
 ```text
@@ -506,6 +523,7 @@ The ingestion request handling was updated to prevent API credentials from appea
 - A simulated connection failure was used to verify the retry behavior.
 - The test confirmed that the API key test value was not exposed in the output.
 - After all retry attempts were exhausted, ingestion raised an explicit error instead of silently continuing.
+- On December 7, 2026, a separate simulated error-message test verified that API key values in URL query parameters are replaced with `[REDACTED]`.
 
 **Partial Lookup failure and SUMMARY count**
 

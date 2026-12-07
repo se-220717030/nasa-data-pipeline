@@ -43,6 +43,20 @@ def save_raw_response(content, prefix, identifier):
 
     return filepath
 
+def safe_error_message(error):
+    message = str(error)
+
+    if API_KEY:
+        message = message.replace(API_KEY, "[REDACTED]")
+
+    message = re.sub(
+        r"([?&]api_key=)[^&\s]+",
+        r"\1[REDACTED]",
+        message,
+        flags=re.IGNORECASE,
+    )
+
+    return message
 
 def fetch(url, params):
     """Retry transient HTTP and connection errors without logging credentials."""
@@ -512,7 +526,10 @@ def main():
             set(RAW_DATA_DIR.glob("*.json")) - files_before
         )
 
-        print(f"[ERROR] Ingestion failed: {error}", file=sys.stderr)
+        print(
+            f"[ERROR] Ingestion failed: {safe_error_message(error)}",
+            file=sys.stderr,
+        )
         print(
             f"SUMMARY files_written={files_written} records={records_total}",
             file=sys.stderr,
