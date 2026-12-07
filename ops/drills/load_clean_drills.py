@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -142,9 +143,12 @@ def drill_old_file():
         print(f"1. run {RUN_TIME_1} with the original files: exit {code}")
         print(f"   asteroid {sid}: name={v1[0]!r} H={v1[1]} retrieved_at={v1[2]}  (from {old_file.name})")
 
-        # A newer version of the same record lands: same file, retrieved one day later, H revised by +0.50.
+        # A newer version of the same record lands: same file, retrieved one day after the newest raw file
+        # (so it is newer than every version on disk, whatever data the drill runs on), H revised by +0.50.
+        newest = max(retrieved_at_from_name(f) for f in raw.glob("*.json"))
+        newer_stamp = (datetime.fromisoformat(newest.replace("Z", "+00:00")) + timedelta(days=1)).strftime("%Y%m%dT%H%M%SZ")
         record["absolute_magnitude_h"] = round(old_h + 0.5, 2)
-        newer_name = old_file.name.replace(old_file.name.split("_")[1], "20261018T120000Z", 1)
+        newer_name = old_file.name.replace(old_file.name.split("_")[1], newer_stamp, 1)
         (raw / newer_name).write_text(json.dumps(data), encoding="utf-8")
         code, last = run(repo, RUN_TIME_2)
         with closing(sqlite3.connect(db)) as con:

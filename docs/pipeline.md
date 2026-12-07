@@ -117,7 +117,7 @@ Rebuilding from scratch with the same raw files and the same `--run-time` gives 
 | Check | Level | Threshold and reason |
 |---|---|---|
 | Row counts, impossible values, foreign keys | STOP | unchanged from M3 (`--self-test` still makes each one fail) |
-| Missingness | WARN above **2%** NULL in any cleaned column | today's highest is `designation` at 0.66% (feed-only asteroids, M3 I-01); 2% is three times that, so only a real change fires |
+| Missingness | WARN above **2%** NULL in any cleaned column, not counting NULLs the source explains | feed-only asteroids (no orbit row) never carry a `designation` (M3 I-01). They are reported as INFO and not counted: their share grows with every feed (0.66% on 2026-10-17, 3.31% on 2026-12-06), so counting them made a WARN on every run. Without them every cleaned column is 0% NULL, so 2% fires only when a value we should have is lost (e.g. a loader bug like M3's) |
 | Freshness from the run time | WARN if the newest `retrieved_at` is more than **36 h** before `--run-time` | one daily interval + 12 h slack, the same limit as `monitor.py`; it used to report the newest approach date, which is in 2200 and could never be stale |
 | Volume | WARN if `load.py` added **0** rows, or **10×** the median of the last **14** scheduled runs | read from `rows_added=` in the run log. Manual runs, and the first runs with fewer than 3 scheduled runs before them, are reported as INFO, not judged |
 | Mapping completeness | WARN | an orbiting body with no row in `data/mappings/orbiting_body.csv` |
@@ -554,7 +554,7 @@ name (a backfill re-reading old data) and loaded again.
 
 ```text
 1. run 2026-11-29T05:30Z: asteroid 2001620 H=15.27 retrieved_at=2026-10-17T13:26:39.877797Z
-2. newer version landed as browse_20261018T120000Z_page0.json; run 2026-11-30T05:30Z: exit 0
+2. newer version landed as browse_20261018T133221Z_page0.json (one day after the newest raw file); run 2026-11-30T05:30Z: exit 0
    asteroid 2001620: H=15.77 retrieved_at=2026-10-18T12:00:00.000000Z   <- the newer value
    src/load.py exit 0  SUMMARY rows_added=0 rows_updated=717 ...   (the page's 20 asteroids, their orbits and approaches)
 3. old file re-landed as browse_20261017T123742Z_page0_relanded.json (retrieved_at 2026-10-17T12:37:42Z);

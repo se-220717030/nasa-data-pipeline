@@ -23,8 +23,10 @@ from db import DB_PATH, PROJECT_ROOT, connect, format_run_time, run_time_from_ar
 LOG_DB = PROJECT_ROOT / "data" / "pipeline_log.db"
 
 # ---- thresholds (each justified in docs/pipeline.md, section 2)
-MISSING_SHARE_WARN = 0.02     # WARN if a cleaned column is more than 2% NULL. Today's highest is designation,
-                              # 0.66% (feed-only asteroids, M3 I-01); 2% is three times that, so only a real change fires.
+MISSING_SHARE_WARN = 0.02     # WARN if a cleaned column is more than 2% NULL that the source does not explain.
+                              # Feed-only asteroids (no orbit row) never carry a designation (M3 I-01): their NULLs are
+                              # reported as INFO and not counted, because they grow with every feed and would make a
+                              # permanent WARN. Without them every column is 0% NULL, so 2% only fires on a real loss.
 FRESHNESS_LIMIT_HOURS = 36    # newest retrieved_at no older than one daily interval + 12 h slack (same as monitor.py)
 VOLUME_HISTORY_RUNS = 14      # typical volume = median rows_added of the last 14 scheduled runs (two weeks, daily)
 VOLUME_MIN_HISTORY = 3        # fewer earlier scheduled runs than this: volume is reported, not judged
@@ -50,8 +52,11 @@ ROW_COUNT_SQL = [
 MISSINGNESS_SQL = [
     ("asteroid_clean",
      ["designation", "absolute_magnitude_h", "is_potentially_hazardous"],
+     # designation: only NULLs the source does not explain, i.e. asteroids that have an orbit row (so they
+     # came from a browse or lookup record, which carries the field); feed-only asteroids are reported as INFO.
      """SELECT COUNT(*),
-               SUM(designation IS NULL),
+               SUM(designation IS NULL
+                   AND asteroid_key IN (SELECT asteroid_key FROM orbit_clean)),
                SUM(absolute_magnitude_h IS NULL),
                SUM(is_potentially_hazardous IS NULL)
         FROM asteroid_clean"""),
@@ -235,8 +240,14 @@ def report_coverage(connection):
         GROUP BY timing_flag
         ORDER BY timing_flag
     """).fetchall()
+    feed_only = connection.execute("""
+        SELECT COUNT(*) FROM asteroid_clean
+        WHERE designation IS NULL
+          AND asteroid_key NOT IN (SELECT asteroid_key FROM orbit_clean)
+    """).fetchone()[0]
     print_result("INFO", "Coverage",
-                 "; ".join(f"{label} {count:,}" for label, count in coverage + timing))
+                 "; ".join(f"{label} {count:,}" for label, count in coverage + timing)
+                 + f"; feed-only asteroids without designation or orbit {feed_only:,}")
     return "INFO"
 
 
