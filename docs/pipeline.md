@@ -241,9 +241,17 @@ run_id   | run_time          | step                  | exit_code | detail
 
 ### Schedule and run log summary — *Elif*
 
-_After 7 days of scheduled runs, this section will be completed. The schedule was installed on 2026-11-28 (the first
-version pointed to an old path and never ran; it was fixed the same day). It was then changed from twice
-a day to once a day at 08:30, so the first scheduled run is 2026-11-29 08:30. From 2026-11-30 the run is at 08:00._
+The schedule was installed on 2026-11-28 (the first version pointed to an old path and never ran; it was fixed
+the same day). It was then changed from twice a day to once a day at 08:30, so the first scheduled run is
+2026-11-29 08:30. From 2026-11-30 the run is at 08:00.
+
+**Summary, 2026-11-29 to 2026-12-07 (9 days).** 4 scheduled runs started: 3 finished all four steps, 1 failed
+at ingest (a real network failure, 2026-11-30). Two manual full runs recovered after a failure or an outage
+(`9ffb3f73` on 11-30, `edada292` on 12-07). 2 days had no run on purpose (the missed-runs drill, 12-01 and
+12-02). 3 days had no run by accident (12-05 to 12-07: the laptop was asleep at 08:00 and then shut down). Every
+gap was filled by ingest's catch-up on the next run, so on the submission day all of the last 7 days are in the
+database. Normal scheduled runs took 17 to 25 minutes, almost all of it ingest; load, clean and validate
+together take under 40 s. Validate never stopped a run; its only WARN was `designation` missingness.
 
 First scheduled run, `30771b05`, run time 2026-11-29T05:30Z: all four steps exit 0, 351 requests saved
 (250 browse, 1 feed, 100 lookup), 0 failed requests, 40 approaches in the feed.
@@ -273,7 +281,8 @@ PIPELINE FAILED at src/ingest.py with exit code 1 · run 286faa19 · run time 20
 * The feed catch-up itself worked: 2026-11-01 to 11-22 were filled in and 11-28 to 11-30 fetched, in 5
   requests of at most 7 days. These files are on disk and not in the database until the next load.
 * 293 files were written (250 browse, 5 feed, 38 lookup), but `SUMMARY` says 255: lookups are only counted
-  when all of them succeed.
+  when all of them succeed. Fixed by Rana on 2026-12-04 (`b36b7ab`): after a failure, `SUMMARY` now counts
+  every file written in the run.
 * The first automatic monitor run at the new time (06:00Z) printed 4/4 PASS. That is within its limits, but
   no check reported a single failed run, and Completeness passed on feed files that were not loaded. Both
   were fixed in `monitor.py` the same day. On the same state (2026-11-30T08:31Z) the fixed monitor printed:
@@ -289,8 +298,7 @@ MONITOR ALARM: 2 of 4 checks raised an ALARM
 with it. The monitor was 4/4 PASS at 08:57Z. `validate.py` reported one WARN: `asteroid_clean.designation` is
 3.31% NULL, above the 2% limit, because the feed catch-up added asteroids that have no designation.
 
-**Scheduled runs so far**, from `pipeline_run` (trigger `schedule`) and `logs/monitor.log`. Kept up to date
-each day until the m5 tag.
+**Every day of the period**, from `pipeline_run` and `logs/monitor.log`.
 
 | Day | Run | Steps | Result | ingest | load `rows_added` | Monitor after the run |
 |---|---|---:|---|---:|---:|---|
@@ -300,6 +308,28 @@ each day until the m5 tag.
 | 2026-12-02 | none | — | drill: cron line off | — | — | 06:00Z: 2/4 ALARM (Completeness, Freshness) |
 | 2026-12-03 | `fcfa5fbd` | 4 | OK, catch-up of 12-01 to 12-03 | 16 min 34 s | 314 | 06:00Z: 1/4 ALARM (Gaps, 72 h) |
 | 2026-12-04 | `9d867f24` | 4 | OK | 16 min 49 s | 52 | 06:00Z: 1/4 ALARM (Gaps, 72 h) |
+| 2026-12-05 | none | — | missed: laptop asleep at 08:00 (woke at 08:17) | — | — | none (laptop asleep, then shut down at 12:31) |
+| 2026-12-06 | none | — | missed: laptop off | — | — | none |
+| 2026-12-07 | none | — | missed: laptop off until 16:19 | — | — | none |
+| 2026-12-07 | `edada292` (manual) | 4 | OK, catch-up of 12-03 to 12-07 | 35 min 31 s | 172 | 14:11Z: 0/4 ALARM (see below) |
+
+**The real outage, 2026-12-05 to 12-07.** Nothing was injected. `pmset -g log` shows the laptop asleep at 08:00 on
+12-05 (it woke at 08:17, after the run time; cron does not run a missed job later), shut down at 12:31, and
+started again on 12-07 at 16:19. The monitor runs on the same laptop, so it was silent for the whole outage:
+no ALARM was written anywhere until someone looked. It was found by reading `pipeline_run` on 12-07 (no row
+since 12-04T05:17Z). A manual full run, `edada292` (trigger `manual`, run time 2026-12-07T13:36Z), fetched
+the feed for 12-03 to 12-07 in one request (`feed_20261207T133605655423Z_2026-12-03_to_2026-12-07.json`,
+32 records) and loaded `rows_added=172` (asteroids +12, approaches +160). Ingest took 35 min, twice the usual,
+with no failed request; the NASA responses were slower.
+
+The monitor run as of the 09:00 slot that day (`--now 2026-12-07T06:00Z`) shows what it would have reported
+had the laptop been on; only Last success can be replayed this way, because the other checks read the
+database, which now holds the caught-up data:
+
+```text
+MONITOR at 2026-12-07T06:00Z
+[ALARM] Last success: last full successful run 2026-12-04T05:00Z (73.0 h before 2026-12-07T06:00Z; limit 48 h)
+```
 
 On 2026-12-04 the feed request was 12-02 to 12-04: the newest coverage ended on 12-03, minus the 2-day
 overlap. Validate's Volume check said `only 1 earlier scheduled runs, not judged`; it judges from 3. Its WARN
@@ -431,7 +461,20 @@ MONITOR ALARM: 3 of 4 checks raised an ALARM
 
 ### Monitor output on the submission day — *Elif*
 
-_To be added on the day of the m5 tag._
+2026-12-07, right after the catch-up run `edada292` (saved in `logs/monitor_submission_day.txt`):
+
+```text
+MONITOR at 2026-12-07T14:11Z
+[PASS] Last success: last full successful run 2026-12-07T13:36Z (0.6 h before 2026-12-07T14:11Z; limit 48 h)
+[PASS] Gaps: 2 scheduled runs in the last 7 days, none more than 36 h apart
+[PASS] Completeness: each of the last 7 days is covered by a loaded feed retrieval
+[PASS] Freshness: newest retrieved_at per table, limit 36 h before 2026-12-07T14:11Z: asteroids 2026-12-07T14:11:33.327800Z (-0.0 h); …
+MONITOR OK: 0 of 4 checks raised an ALARM
+```
+
+4/4 PASS, but read it with the outage above in mind. Gaps counts only scheduled runs, and the two in the window
+(12-03 and 12-04) are 24 h apart; the open gap since 12-04 is not seen until the next scheduled run closes it
+(2026-12-08 08:00 will show 12-04 → 12-08, 96 h, as an ALARM). The data itself is complete and fresh.
 
 ### Rana's drill (wrong API key) · Burak's drills (step failure, old file reloaded)
 
@@ -552,7 +595,9 @@ replaces a character it cannot encode instead of raising. Reproduced and re-test
 * **The laptop is the server.** If it is asleep at 08:00, that day has no run, because cron does not
   catch up on runs it missed. Ingest's catch-up covers the data, and the monitor's Gaps
   check reports the missed runs, but only once the laptop is awake again, because the monitor runs on
-  the same machine.
+  the same machine. This happened on 2026-12-05 to 12-07 (section 4): three days with no run and no ALARM.
+  The fix is to run the monitor somewhere else (a free scheduled CI job reading a copy of the run log) or to
+  run the pipeline on a machine that is always on.
 * **The Gaps check cannot see a gap that is still open.** It compares runs that exist. Until the next run,
   a stopped pipeline is caught by Last success, Completeness and Freshness instead.
 * **A run killed without a failing step raises no ALARM at once.** If the runner itself dies (power cut), the log has
