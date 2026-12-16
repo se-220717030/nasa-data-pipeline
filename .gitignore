@@ -149,3 +149,5 @@ data/*.db
 data/pipeline_log.db
 data/pipeline.lock
 logs/
+
+.vscode/
