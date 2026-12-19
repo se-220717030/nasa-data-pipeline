@@ -1,6 +1,6 @@
-"""One command for the whole pipeline: ingest -> load -> clean -> build_serving -> validate.
+"""One command for the whole pipeline: ingest -> load -> clean -> build_serving -> validate -> train_model.
 
-    python src/run_pipeline.py                         # fetch, load, clean, validate (run time = now)
+    python src/run_pipeline.py                         # fetch, load, clean, validate, train model (run time = now)
     python src/run_pipeline.py --skip-ingest           # rebuild from landed raw data, no network
     python src/run_pipeline.py --run-time 2026-11-20T08:10Z
 
@@ -43,6 +43,8 @@ STEPS = [
     ("src/clean.py", 600),
     ("src/build_serving.py", 300),  # M6: serving layer, after cleaning and before validation (under 1 s today)
     ("src/validate.py", 300),
+    # M7: consumes the validated serving table and writes a model + model card.
+    ("src/train_model.py", 900),
 ]
 INGEST_STEP = "src/ingest.py"
 
@@ -142,12 +144,13 @@ def as_text(data):
     return data.decode("utf-8", "replace") if isinstance(data, bytes) else data
 
 
-def run_step(step, timeout, run_time_text):
+def run_step(step, timeout, run_time_text, run_id):
     """Run one step as a separate process; returns (exit_code, detail)."""
     command = [sys.executable, step, "--run-time", run_time_text]
     # PYTHONIOENCODING: steps write UTF-8 to the pipe, whatever the machine's locale (Windows uses cp1254
     # for a redirected stream), so the runner reads their output exactly as it was written.
-    environment = dict(os.environ, PIPELINE_RUN_TIME=run_time_text, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+    environment = dict(os.environ, PIPELINE_RUN_TIME=run_time_text, PIPELINE_RUN_ID=run_id,
+                       PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
     try:
         result = subprocess.run(command, cwd=PROJECT_ROOT, env=environment, capture_output=True,
                                 text=True, encoding="utf-8", errors="replace", timeout=timeout)
@@ -189,7 +192,7 @@ def main(argv=None):
             print(f"[runner] >>> {step} (timeout {timeout} s)", flush=True)
             started_at = wall_clock()
             try:
-                code, detail = run_step(step, timeout, run_time_text)
+                code, detail = run_step(step, timeout, run_time_text, run_id)
             except KeyboardInterrupt:  # Ctrl+C or SIGTERM while the step ran: record it, then stop
                 code, detail = 130, "interrupted (SIGINT/SIGTERM) while the step was running"
             record({"run_id": run_id, "run_time": run_time_text, "step": step, "started_at": started_at,
