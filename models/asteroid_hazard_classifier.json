@@ -1,0 +1,140 @@
+{
+    "target": "hazardous",
+    "unit": "one eligible resolved asteroid",
+    "prediction_time": "current serving-layer snapshot; not an impact forecast",
+    "built_from_run_id": "81a308cb",
+    "training_window": "current serving_asteroid snapshot, training partition",
+    "test_window": "stratified held-out partition of the same snapshot",
+    "features": {
+        "numeric": [
+            "eccentricity",
+            "inclination_deg",
+            "semi_major_axis_au",
+            "perihelion_au"
+        ],
+        "categorical": [
+            "orbit_class"
+        ],
+        "excluded_for_leakage": [
+            "absolute_magnitude_h",
+            "moid_au",
+            "diameter",
+            "closest_earth_km"
+        ]
+    },
+    "model": "LogisticRegression inside a fitted preprocessing Pipeline",
+    "settings": {
+        "random_state": 42,
+        "test_size": 0.2,
+        "cv_folds": 5,
+        "selection_metric": "average_precision",
+        "classification_threshold": 0.18936297965094107,
+        "best_parameters": {
+            "classifier__C": 10.0,
+            "classifier__class_weight": null
+        },
+        "train_rows": 2778,
+        "test_rows": 695,
+        "class_counts": {
+            "0": 2496,
+            "1": 977
+        }
+    },
+    "settings_chosen_by": "5-fold stratified CV on training data only; probability threshold maximises training-only out-of-fold F1",
+    "baselines": {
+        "majority_class": {
+            "accuracy": 0.7179856115107913,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0,
+            "roc_auc": 0.5,
+            "pr_auc": 0.2820143884892086,
+            "confusion_matrix": [
+                [
+                    499,
+                    0
+                ],
+                [
+                    196,
+                    0
+                ]
+            ],
+            "threshold": 0.5
+        },
+        "stratified": {
+            "accuracy": 0.6086330935251798,
+            "precision": 0.3020833333333333,
+            "recall": 0.29591836734693877,
+            "f1": 0.29896907216494845,
+            "roc_auc": 0.5136906465993211,
+            "pr_auc": 0.28795315788185777,
+            "confusion_matrix": [
+                [
+                    365,
+                    134
+                ],
+                [
+                    138,
+                    58
+                ]
+            ],
+            "threshold": 0.5
+        }
+    },
+    "metrics": {
+        "accuracy": 0.5467625899280576,
+        "precision": 0.3797979797979798,
+        "recall": 0.9591836734693877,
+        "f1": 0.5441389290882779,
+        "roc_auc": 0.7160238845037012,
+        "pr_auc": 0.4332108401283304,
+        "confusion_matrix": [
+            [
+                192,
+                307
+            ],
+            [
+                8,
+                188
+            ]
+        ],
+        "threshold": 0.18936297965094107
+    },
+    "uncertainty": {
+        "method": "1,000 deterministic bootstrap resamples of the held-out test set",
+        "confidence_intervals_95": {
+            "accuracy": {
+                "lower_95": 0.5107913669064749,
+                "upper_95": 0.5856115107913669
+            },
+            "precision": {
+                "lower_95": 0.3388065509703915,
+                "upper_95": 0.42481190991345397
+            },
+            "recall": {
+                "lower_95": 0.9311847334376189,
+                "upper_95": 0.9842125930008266
+            },
+            "f1": {
+                "lower_95": 0.49853261688121836,
+                "upper_95": 0.5906593406593407
+            },
+            "roc_auc": {
+                "lower_95": 0.6805196079890223,
+                "upper_95": 0.7561437166581646
+            },
+            "pr_auc": {
+                "lower_95": 0.37960447614546033,
+                "upper_95": 0.5091737670704968
+            }
+        },
+        "scope": "sampling uncertainty of final test metrics; not population or temporal uncertainty"
+    },
+    "known_limits": [
+        "NASA hazardous is a screening label defined using excluded H and MOID, not an impact forecast.",
+        "The sample is not a random population sample of all near-Earth asteroids.",
+        "The held-out split is not a temporal validation because the serving layer is a current snapshot.",
+        "Orbit class can confound associations with the label."
+    ],
+    "generated_at": "2026-12-16T09:35:09.832088+00:00"
+}

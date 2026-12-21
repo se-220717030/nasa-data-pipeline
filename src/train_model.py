@@ -1,4 +1,4 @@
-
+﻿
 """
 M7 - Model Development and Evaluation
 NASA Near-Earth Asteroid Data Pipeline
@@ -80,7 +80,7 @@ TEST_SIZE = 0.20
 CV_FOLDS = 5
 
 MODEL_NAME = "asteroid_hazard_classifier"
-TRAINING_QUERY = PROJECT_ROOT / "sql" / "queries" / "serving_q5_training.sql"
+TRAINING_QUERY = PROJECT_ROOT / "sql" / "queries" / "training_q1_model_input.sql"
 DEFAULT_BOOTSTRAP_SAMPLES = 1000
 
 # Provisional features.
@@ -820,3 +820,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
