@@ -14,7 +14,7 @@ This project uses NASA's Near Earth Object Web Service (NeoWs) to collect data a
 
 
 
-The project investigates which orbital and close-approach features are associated with the potentially hazardous label. A simple classifier will be developed in a later stage. Since the hazard label is built from absolute magnitude (H) and minimum orbit intersection distance (MOID), H, MOID, and diameter will not be used as model features. The hazard label is treated as a screening label, not an impact forecast.
+The project investigates which orbital and historical close-approach features are associated with the potentially hazardous label. An L2-regularized Logistic Regression classifier is developed using orbital characteristics and historical approach information. Since the hazard label is defined using absolute magnitude (H) and minimum orbit intersection distance (MOID), H, MOID, and diameter are excluded from the model features to prevent target leakage. The model provides a screening score, not an impact forecast.
 
 
 
@@ -994,6 +994,77 @@ Saved outputs: `m6_validation.txt`, `m6_validation_selftest.txt`.
 
 ---
 
+## Model Development — M7
+
+### Objective
+
+M7 develops a classification model to identify asteroids labelled as potentially hazardous using orbital characteristics and historical Earth-approach information.
+
+The target variable is `hazardous`, where 1 represents a potentially hazardous asteroid and 0 represents a non-hazardous asteroid.
+
+### Training Data
+
+The model uses the `training_asteroid` table, which contains one row per resolved asteroid.
+
+- Total asteroids: 3,473
+- Hazardous: 977 (28.1%)
+- Non-hazardous: 2,496 (71.9%)
+
+The training table is built by `src/build_training.py` and checked by `src/validate.py` before model training.
+
+### Features
+
+**Numeric features:**
+- `eccentricity`
+- `inclination_deg`
+- `semi_major_axis_au`
+- `perihelion_au`
+- `n_earth_past`
+- `mean_earth_velocity_past_km_s`
+
+**Categorical feature:**
+- `orbit_class`
+
+Absolute magnitude (H), MOID, diameter, closest-approach distance fields, and predicted future approach counts are excluded to avoid target leakage.
+
+### Model and Evaluation
+
+The selected model is an L2-regularized Logistic Regression implemented in a scikit-learn Pipeline.
+
+- Hyperparameters are selected using 5-fold stratified cross-validation.
+- Average precision (PR-AUC) is the primary model-selection metric.
+- The classification threshold is selected using training-only out-of-fold predictions.
+- Baselines include majority-class, stratified, and orbit-class-only classifiers.
+
+The model achieved a test PR-AUC of **0.4215**, compared with **0.3888** for the orbit-class-only baseline. Test recall was **0.9490**, with precision **0.3827**.
+
+The evaluation uses a stratified held-out partition from the same data snapshot. This partition was inspected during earlier candidate-model experiments, so the results should not be interpreted as an untouched final test evaluation.
+
+### Model Artifacts
+
+| Path | Description |
+|---|---|
+| `src/build_training.py` | Builds the `training_asteroid` table |
+| `src/train_model.py` | Trains, tunes and evaluates the classifier |
+| `src/validate.py` | Runs training-table and pipeline validation checks |
+| `src/uncertainty.py` | Performs paired bootstrap uncertainty analysis |
+| `models/asteroid_hazard_classifier.joblib` | Trained model |
+| `models/asteroid_hazard_classifier.json` | Model card and evaluation metadata |
+| `models/asteroid_hazard_classifier_test_predictions.csv` | Held-out test predictions |
+| `docs/model_report.md` | Full M7 model report |
+
+### Run the Model Pipeline
+
+To run the pipeline without retrieving new data:
+
+```bash
+python src/run_pipeline.py --skip-ingest
+```
+
+The pipeline builds the serving and training tables, validates the data, and trains the model.
+
+**Important limitation:** The latest run reported a data freshness warning because the newest retrieved source record was approximately 335 hours older than the pipeline run. The model should therefore be interpreted with this data limitation in mind.
+
 ## Team
 
 
@@ -1032,3 +1103,5 @@ The database contains 5,033 asteroids, 5,000 orbits, 150,936 close-approach reco
 **M5 — pipeline complete (tag `m5`).** One command runs every step, scheduled daily with cron and watched by a monitor. See [`docs/pipeline.md`](docs/pipeline.md).
 
 **M6 — serving layer complete.** The serving tables are built by the pipeline. The design, history decisions, physical measurements and validation results are documented in [`docs/design.md`](docs/design.md).
+
+**M7 — model development complete.** The training dataset, leakage checks, baseline comparisons, model evaluation and uncertainty analysis are complete. See [`docs/model_report.md`](docs/model_report.md).

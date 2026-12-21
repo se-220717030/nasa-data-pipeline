@@ -1,6 +1,7 @@
 # Model Report — NASA Near-Earth Asteroid Hazard Label
 
-**Milestone:** M7 · **Team:** Burak Avşar · Rana Yalçın · Elif Şahin
+**Milestone:** M7  
+**Team:** Burak Avşar · Rana Yalçın · Elif Şahin
 
 | Section | Owner |
 |---|---|
@@ -8,11 +9,7 @@
 | 4–6, 8 (evaluation design, models, diagnosis, results) | Rana Yalçın (model), Elif Şahin (report) |
 | 7, 9–11 (ceiling, uncertainty, model card, what would change the answer) | Elif Şahin |
 
-> **Status (2026-12-20): draft.** Sections 1, 2, 3, 7 and 11 are written; section 2 is Burak's text, and 2 and 3
-> read `build_training.py` (PR #15, merged) and `train_model.py` (PR #14, open). Blocks marked **PENDING** wait for two things: `sql/training_schema.sql`,
-> which `build_training.py` needs and which is not in the repository yet, and the final run of `train_model.py` on
-> `training_asteroid` (in PR #14 it still reads `serving_q5_training.sql`). Every number here is from the 2026-12-07
-> data (`serving_asteroid` after a `--skip-ingest` run on 2026-12-14).
+> **Status (2026-12-21):** Model training and evaluation completed in pipeline run `637498ae`. The model card was generated at `models/asteroid_hazard_classifier.json`. The evaluation uses the 2026-12-07 source snapshot. The latest validation reported a 335-hour data freshness warning. The held-out test partition had also been inspected during earlier candidate-model experiments, which is disclosed in this report.
 
 ---
 
@@ -22,295 +19,348 @@
 |---|---|
 | **Question** | From an asteroid's orbit shape and its listed Earth approaches, can we tell whether NASA labels it *potentially hazardous*, without the two numbers that define the label? |
 | **Target** | `hazardous` (NASA's `is_potentially_hazardous_asteroid`, cleaned in M3), 1 = potentially hazardous |
-| **Unit** | one resolved asteroid (a row of `serving_asteroid`; duplicate NASA ids counted once, M3 I-08) |
-| **Prediction time** | **the pipeline's run time** (`--run-time`; `build_training.py`). Every feature is as of that moment: the orbit and label as retrieved by then, and only the Earth approaches that had happened by that date, never NASA's predicted future passes. Each row stores its prediction time and where its features come from, and `validate.py` checks it. |
-| **Population** | asteroids with a label, an orbit row and at least 3 listed Earth approaches (M4 coverage rule; `sql/queries/serving_q5_training.sql`): **3,473** |
+| **Unit** | One resolved asteroid (a row of `training_asteroid`; duplicate NASA IDs counted once, M3 I-08) |
+| **Prediction time** | The pipeline's run time (`--run-time`; `build_training.py`). Every feature is intended to be available at that moment: the orbit and label as retrieved by then, and only Earth approaches that had happened by that date, not NASA's predicted future passes. Each row stores its prediction time and feature provenance, and `validate.py` checks it. |
+| **Population** | Asteroids with a label, an orbit row and at least 3 listed Earth approaches (M4 coverage rule): **3,473** |
 | **Base rate** | **977 hazardous of 3,473 = 28.1%** |
-| **Who would use it, for what** | a triage score: which newly listed asteroids look like the hazardous ones before their size and MOID are well measured. Not a replacement for NASA's label. |
+| **Who would use it, for what** | A triage score indicating which newly listed asteroids resemble those labelled hazardous before their size and MOID are well measured. It is not a replacement for NASA's label. |
 
-**Why the label inputs are excluded.** NASA's rule is: hazardous if absolute magnitude H ≤ 22.0 (diameter about
-140 m or more) **and** MOID ≤ 0.05 AU. With H and MOID as features a model would learn the rule, not anything about
-orbits (section 7: the rule alone gets F1 0.993). So H, MOID and the estimated diameter (computed from H) are never
-features; M4 and M6 set this already.
+**Why the label inputs are excluded.** NASA's rule is: hazardous if absolute magnitude H ≤ 22.0 (diameter about 140 m or more) and MOID ≤ 0.05 AU. With H and MOID as features, a model would learn the rule rather than infer risk from orbit information. The rule alone obtains F1 0.993 (section 7). Therefore, H, MOID and estimated diameter (computed from H) are excluded from the model features.
 
 ---
 
 ## 2. Training Table
 
-**Table:** `training_asteroid` in `data/asteroids.db`, schema in `sql/training_schema.sql`, built by
-`src/build_training.py` (Burak, PR #15). The model reads it through `sql/queries/training_q1_model_input.sql`.
+**Table:** `training_asteroid` in `data/asteroids.db`, built by `src/build_training.py`. The model reads it through `sql/queries/training_q1_model_input.sql`.
 
-> **Note (2026-12-20):** `sql/training_schema.sql`, `sql/queries/training_q1_model_input.sql` and
-> `ops/drills/m7_training_stop_drill.txt` are not in the repository yet. Until they are pushed the table cannot be
-> built from a fresh clone.
+**Grain:** One row per resolved asteroid that can be modelled: it has a hazard label, a known orbit, and at least 3 listed Earth approaches (`serving_asteroid.is_covered = 1`, the M4/M6 rule). Duplicate NASA IDs are counted once. `asteroid_key` is the primary key and `source_id` is unique. One row per asteroid is also the independent unit of the uncertainty analysis (section 9): the bootstrap resamples asteroids, never approaches.
 
-**Grain (in the CREATE TABLE comment):** one row per resolved asteroid that can be modelled: it has a hazard
-label, a known orbit, and at least 3 listed Earth approaches (`serving_asteroid.is_covered = 1`, the M4/M6 rule).
-Duplicate NASA ids are counted once (the resolved asteroid). `asteroid_key` is the primary key and `source_id`
-is unique. One row per asteroid is also the independent unit of the uncertainty analysis (section 9): the
-bootstrap resamples asteroids, never approaches.
+**Final training population:** 3,473 asteroids, including 977 hazardous asteroids (28.1%) and 2,496 non-hazardous asteroids (71.9%).
 
-**Rows (raw data of 17.10.2026, run time 2026-10-18T00:00Z):** 3,472 asteroids, 978 hazardous (28.2%).
-By orbit class: APO 1,995 (814 hazardous), AMO 1,091 (56), ATE 381 (106), IEO 5 (2).
-The other sections use the 2026-12-07 data (3,473 rows, 977 hazardous, 28.1%; APO 1,996 with 813 hazardous). The
-final run will put every section on one data set and one run.
+**Pipeline run:** `637498ae`, with run time `2026-12-21T13:11Z`.
 
-> **PENDING:** the `run_id` of the final run that built this table, so it can be matched with the model card's
-> `built_from_run_id` (section 10).
+**Where it sits in the pipeline:**
 
-**Where it sits in the pipeline:** `ingest → load → clean → build_serving → build_training → validate → train_model`.
-It is its own step in `src/run_pipeline.py` (timeout 300 s, under 0.1 s today), logged in `pipeline_run` with its
-SUMMARY line, e.g. `SUMMARY training_asteroid=3472 hazardous=978 prediction_time=2026-10-18T00:00Z drill=0 seconds=0.03 ok=1`.
+`ingest → load → clean → build_serving → build_training → validate → train_model`
 
-**Prediction time:** the pipeline's run time (`--run-time`, the same clock every step uses). That is the moment
-NASA's record has been retrieved and a triage score would be computed. Every row stores it in `prediction_time`.
+`build_training` is a separate pipeline step. It creates the training table and performs reconciliation checks. The training table is validated before model training begins.
 
-**Target:** `hazardous` (NASA's `is_potentially_hazardous_asteroid`, 0/1) from `serving_asteroid`, with
-`hazardous_flag` (ok / label_rule_mismatch, kept and flagged as in M3) and `label_retrieved_at`. On the 2026-12-07
-data **13 rows are `label_rule_mismatch`**: NASA's label disagrees with its own H/MOID rule. They are why even the
-perfect rule stops at recall 0.987 in the ceiling (section 7).
+**Prediction time:** The pipeline's run time (`--run-time`), using the same clock across pipeline steps. This is the moment at which the NASA record has been retrieved and a triage score would be computed. Every row stores this value in `prediction_time`.
 
-**Features: source and time of each**
+**Target:** `hazardous` (NASA's `is_potentially_hazardous_asteroid`, 0/1) from `serving_asteroid`, with `hazardous_flag` (`ok` / `label_rule_mismatch`) and `label_retrieved_at`. In the 2026-12-07 data, 13 rows are `label_rule_mismatch`: NASA's label disagrees with its own H/MOID rule. These mismatches explain why even the perfect H/MOID rule has recall below 1.0.
+
+### Features: source and time of each
 
 | Feature | Source table | Known at (stored in the row) |
 |---|---|---|
-| `orbit_class` | serving_asteroid ← orbit_clean ← orbits | `orbit_determined_at` (orbits.orbit_determination_date), retrieved `orbit_retrieved_at` |
-| `eccentricity` | same | same |
-| `inclination_deg` | same | same |
-| `semi_major_axis_au` | same | same |
-| `perihelion_au` = a(1 − e) | same | same |
-| `n_earth_past` | approach_clean, Earth, quality ok + unusual_*, `timing_flag = 'past'` | approaches dated on or before `approaches_until` = date(prediction_time); newest one used: `last_approach_at` |
-| `mean_earth_velocity_past_km_s` | same approaches | same (NULL for the 34 asteroids with no past approach; the model imputes) |
+| `orbit_class` | `serving_asteroid` ← `orbit_clean` ← `orbits` | `orbit_determined_at` (`orbits.orbit_determination_date`), retrieved `orbit_retrieved_at` |
+| `eccentricity` | Same | Same |
+| `inclination_deg` | Same | Same |
+| `semi_major_axis_au` | Same | Same |
+| `perihelion_au` = a(1 − e) | Same | Same |
+| `n_earth_past` | `approach_clean`, Earth approaches, quality `ok` + `unusual_*`, `timing_flag = 'past'` | Approaches dated on or before `approaches_until` = date(`prediction_time`); newest one used: `last_approach_at` |
+| `mean_earth_velocity_past_km_s` | Same past approaches | Same; NULL for 34 asteroids with no past approach, imputed by the model pipeline |
 
-All of these are ≤ the prediction time (validate.py checks it, see below). Approaches use day granularity, as
-clean.py's M5 timing rule does: an approach on the run day counts as past (at most one day after the prediction
-time; on this data the newest is 2026-10-18T08:13Z for a 00:00Z run). Section 3 lists this as a known minor leak.
+Approaches use day granularity, following the M5 timing rule. An approach on the run day counts as past, even if it occurred later that day. This can create a small same-day timing limitation, discussed in section 3.
 
-The table holds every feature that passed the leakage audit. Which of these the model uses is in section 5 and the
-model card (section 10).
+The table contains the features that passed the leakage audit. The model uses six numeric features and one categorical feature, as listed in section 5.
 
-**Removed for leakage (not in the table at all, see section 3):** `absolute_magnitude_h`, `moid_au`, diameter
-(they define the label: H ≤ 22.0 and MOID ≤ 0.05 AU); `closest_earth_km`, `closest_earth_ok_km`,
-`closest_earth_past_km`, `farthest_earth_km` (bounded by MOID, a proxy of the label's definition);
-`listing_limit_au` (NASA's undocumented 0.2 / 0.5 AU list, tied to how close the orbit comes);
-`is_sentry_object` (NASA's impact-monitoring list, decided after the hazard assessment);
-`n_earth`, `n_earth_predicted` (include NASA's forecasts of future approaches, not history known at prediction time).
+### Removed for leakage
 
-**Transaction:** `DROP TABLE IF EXISTS training_asteroid`, `CREATE TABLE … STRICT`, `INSERT … SELECT` and two
-reconciliation checks (rows = modellable serving rows, hazardous rows = modellable hazardous serving rows) run
-between one `BEGIN` and one `COMMIT`. Any error rolls back and exits 1, and the previous table stays. Tested by
-forcing a reconciliation failure: exit 1, `STATUS: FAILED (rolled back)`, the table still had its 3,472 rows from
-the earlier run. No value is formatted into SQL: the run time goes in as named parameters. The same `--run-time`
-on the same raw data gives an identical table (same hash on two builds).
+The following fields are excluded:
 
-**STOP checks (src/validate.py, run after build_training and before train_model):**
+- `absolute_magnitude_h`, `moid_au`, and diameter: these define or directly encode the target rule.
+- `closest_earth_km`, `closest_earth_ok_km`, `closest_earth_past_km`, and `farthest_earth_km`: these are related to MOID and can act as proxies for the target definition.
+- `listing_limit_au`: NASA's undocumented 0.2 / 0.5 AU listing cut-off may be related to MOID or size.
+- `is_sentry_object`: NASA's impact-monitoring list is a downstream assessment, not an independent orbit property.
+- `n_earth` and `n_earth_predicted`: these include NASA's predicted future approaches, which are not historical information available at prediction time.
+
+### Transaction and reproducibility
+
+The training table is built transactionally. The process drops and recreates `training_asteroid`, inserts the selected rows, and performs reconciliation checks within a transaction. If a check fails, the transaction rolls back and the previous table remains available.
+
+The run time is passed as a named SQL parameter rather than formatted into the SQL string. Rebuilding with the same run time and raw data is expected to produce the same table.
+
+### STOP checks
+
+`src/validate.py` runs after `build_training` and before `train_model`.
 
 | STOP check | Fails when |
 |---|---|
-| Training target valid | a row is not a valid unit (no label, no orbit, not covered, not in serving_asteroid); a row's target differs from the serving label; a valid unit is missing; only one class is present |
-| Training feature time | more than one prediction time, or one after the run time; label or orbit retrieved after the prediction time; orbit determined after it, or not the orbit the row claims; an approach after `approaches_until` used; `n_earth_past` not equal to the serving layer's past count |
-| Training one row per asteroid | an `asteroid_key` or `source_id` on two rows; a row for a duplicate NASA id instead of its resolved asteroid |
-| Training table present | `training_asteroid` missing (build never committed it) |
+| Training target valid | A row is not a valid unit, its target differs from the serving label, a valid unit is missing, or only one class is present |
+| Training feature time | There are multiple prediction times, a time is after the run time, label or orbit data were retrieved after prediction time, an orbit was determined after prediction time, or a future approach was used |
+| Training one row per asteroid | An `asteroid_key` or `source_id` appears more than once |
+| Training table present | `training_asteroid` is missing |
 
-`python src/validate.py --self-test` breaks each one on a copy of the database: 12/12 pass (9 earlier + 3 new:
-target flipped, orbit determined a day after the prediction time, one asteroid inserted twice).
+`python src/validate.py --self-test` tests the validation checks using a copy of the database. The reported self-test result was 12/12 passed.
 
-**STOP drill (recorded in `ops/drills/m7_training_stop_drill.txt`):**
-`PIPELINE_DRILL=training_future_approaches` makes build_training count every listed Earth approach, NASA's
-future predictions included, as if it had already happened. The build itself completes (row counts are right);
-validate.py must catch it.
+### STOP drill
 
-```
-[STOP] Training feature time: 3,330 approach features using an approach after approaches_until (a NASA prediction); 3,330 n_earth_past not equal to the past approaches of the serving layer
-SUMMARY pass=14 warn=0 stop=1 info=2 status=STOP
-PIPELINE FAILED at src/validate.py with exit code 1 · run d0e95731 · run time 2026-10-18T00:00Z
-```
+The `PIPELINE_DRILL=training_future_approaches` drill makes `build_training` count all listed Earth approaches, including NASA's future predictions, as historical approaches. The build can complete, but `validate.py` must detect the incorrect feature values and stop the pipeline.
 
-validate.py exit code 1, runner exit code 1; train_model.py did not run. A normal run afterwards
-(`PIPELINE OK · 5 steps`) rebuilt the correct table.
+The recorded drill produced a STOP result: 3,330 approach features used an approach after `approaches_until`, and 3,330 `n_earth_past` values did not match the serving layer's historical counts. The validation script exited with code 1, and `train_model.py` did not run.
 
 ---
 
 ## 3. Leakage Audit
 
-A feature leaks if it is not known at prediction time, or if it carries the label's own definition. The checks
-below are on the 3,473 modellable asteroids. "In the table" is `training_asteroid` (section 2).
+A feature leaks if it is not known at prediction time or if it carries the target's own definition. The audit covers the 3,473 modelled asteroids.
 
 | Candidate | Source | Known at prediction time? | Relation to the label | Verdict |
 |---|---|---|---|---|
-| `absolute_magnitude_h` | `asteroid_clean` | yes | **defines** the label (H ≤ 22) | **excluded** |
-| `moid_au` | `orbit_clean` | yes | **defines** the label (MOID ≤ 0.05 AU): 66.5% hazardous at ≤ 0.05 AU, **0.0%** above | **excluded** |
-| estimated diameter | raw only | yes | computed from H | **excluded** (not in the serving layer) |
-| `closest_earth_km` | approaches | yes | bounded below by MOID: 60.5% hazardous when ≤ 0.05 AU, 10.1% above | **exclude**: a MOID proxy. `serving_q5_training.sql` already returns it as a check column only |
-| `closest_earth_ok_km`, `closest_earth_past_km` | approaches | yes | same as above | **exclude** |
-| `listing_limit_au` | derived from the farthest listed pass | yes | 39.7% hazardous on the 0.2 AU list, 18.8% on the 0.5 AU list | **excluded** (not in the table): NASA's cut-off is undocumented (M3 I-13) and may follow MOID or size |
-| `is_sentry_object` | `asteroids` | yes | NASA's impact-monitoring list, itself the output of an orbit and impact analysis; all 35 Sentry asteroids in the population are non-hazardous (0%) vs 28.4% of the others | **excluded** (not in the table): a NASA assessment downstream of the orbit, not an orbit property |
-| `n_earth`, `n_earth_predicted` | approaches | **no**: they count NASA's predicted future passes | asteroids passing closer are listed more often | **excluded** |
-| `n_earth_past` | past approaches only | yes, by construction (`timing_flag = 'past'`, checked by "Training feature time") | same listing effect, past passes only | **in the table**; watch it in the diagnosis, it may carry some MOID signal |
-| `eccentricity`, `inclination_deg`, `semi_major_axis_au`, `perihelion_au`, `orbit_class` | `orbit_clean` | yes | orbit shape; MOID also needs the node and the argument of perihelion, which are not in the table, so MOID cannot be rebuilt from these | **in the table** |
-| `mean_earth_velocity_past_km_s` | past approaches only | yes, by construction | orbit geometry | **in the table** (NULL for 34 asteroids with no past pass, imputed inside the model pipeline) |
+| `absolute_magnitude_h` | `asteroid_clean` | Yes | Defines the label (H ≤ 22) | Excluded |
+| `moid_au` | `orbit_clean` | Yes | Defines the label (MOID ≤ 0.05 AU) | Excluded |
+| Estimated diameter | Raw data | Yes | Computed from H | Excluded |
+| `closest_earth_km` | Approaches | Yes | Bounded by MOID and acts as a MOID proxy | Excluded |
+| `closest_earth_ok_km`, `closest_earth_past_km` | Approaches | Yes | Related to MOID | Excluded |
+| `listing_limit_au` | Derived from the farthest listed pass | Yes | NASA's undocumented listing cut-off may follow MOID or size | Excluded |
+| `is_sentry_object` | `asteroids` | Yes | Downstream NASA impact-monitoring assessment | Excluded |
+| `n_earth`, `n_earth_predicted` | Approaches | No | Include predicted future passes | Excluded |
+| `n_earth_past` | Past approaches only | Yes, by construction | May carry some MOID-related signal through historical listing behaviour | Included |
+| `eccentricity`, `inclination_deg`, `semi_major_axis_au`, `perihelion_au`, `orbit_class` | `orbit_clean` | Yes | Describe orbit shape; do not independently reconstruct MOID without additional orbit angles | Included |
+| `mean_earth_velocity_past_km_s` | Past approaches only | Yes, by construction | Describes historical approach velocity | Included |
 
-**Where statistics are fitted.** Read from `src/train_model.py` as it stands in PR #14 (2026-12-19); to be checked
-again when the model reads the training table.
+### Where statistics are fitted
+
+The final pipeline run (`637498ae`, 2026-12-21) uses the following training-only fitting procedure.
 
 | Statistic | Fitted on | How it is kept off the test set |
 |---|---|---|
-| Train/test split | — | made first, before anything is fitted: `train_test_split`, 20% test, stratified on the label, seed 42 |
-| Median imputation (+ missing indicators), standard scaling | training folds | inside the scikit-learn `Pipeline` (`ColumnTransformer`), so `GridSearchCV` refits them in every fold and the final fit sees the training partition only |
-| Most-frequent imputation, one-hot encoding of `orbit_class` | training folds | same `Pipeline`; `handle_unknown="ignore"` for a class absent from training |
-| Regularisation `C`, `class_weight` | training partition | 5-fold stratified CV, scored by average precision |
-| Decision threshold (0.19 in the trial run) | training partition | the F1-maximising threshold on out-of-fold training predictions (`cross_val_predict`) |
-| Baselines (`DummyClassifier`) | training partition | fitted on the training rows, scored on the test rows |
+| Train/test split | — | Created first using `train_test_split`, 20% test, stratified on the label, random seed 42 |
+| Median imputation, missing indicators and standard scaling | Training folds | Inside the scikit-learn Pipeline; refitted within each cross-validation fold |
+| Most-frequent imputation and one-hot encoding of `orbit_class` | Training folds | Inside the same Pipeline; unknown categories are ignored |
+| Regularisation `alpha` and `class_weight` | Training partition | 5-fold stratified `GridSearchCV`, scored by average precision |
+| Decision threshold | Training partition | Selected from training-only out-of-fold predictions using balanced accuracy; selected threshold = 0.2143957 |
+| Baselines | Training partition | Fitted on training rows and evaluated on the held-out partition |
 
-No statistic is computed on the test set. Two points to keep in mind:
+No preprocessing statistic or model setting was fitted using test labels. However, the test partition was inspected during earlier candidate-model experiments. Therefore, it is not an untouched final test set, and its results should be interpreted as a limited held-out evaluation rather than an independent final estimate.
 
-- **The same folds choose `C` and the threshold.** That makes the cross-validated scores a little optimistic; it
-  does not touch the test set, so the test scores are not affected.
-- **The test set is scored on every pipeline run.** `train_model.py` is the last step of the daily run (PR #14),
-  with the same split seed. That is fine as monitoring, but the model's settings must not be changed after looking
-  at those test scores; otherwise the test set is no longer used once.
+The hyperparameters and threshold are selected using training data. The same training data are used for model development, so cross-validation and threshold-selection results may be somewhat optimistic. The held-out evaluation provides an additional comparison, but the earlier inspection of this partition limits its independence.
 
-**Known minor leak: same-day approaches.** Approaches are dated by day, as in clean.py's M5 timing rule, so an
-approach on the run day counts as past even if it happens later that day: at most one day after the prediction time
-(on Burak's run the newest is 2026-10-18T08:13Z for a 00:00Z run). `validate.py` allows the same day for the same
-reason. It can raise `n_earth_past` by at most one and shift the mean velocity slightly, for the few asteroids with a
-pass on the run day. We accept it: the effect is that small, and the approach data have no finer time to cut on.
+### Known minor timing limitation: same-day approaches
 
-In the trial run no imputer had anything to do: the orbit columns are 0% NULL for asteroids with an orbit row
-(`validate.py`, M3).
+Approaches are dated by day, following the M5 timing rule. An approach on the run day counts as past even if it occurs later that day. Therefore, a same-day approach can be included even when it occurs after the exact pipeline run time. This can increase `n_earth_past` by at most one and slightly shift mean historical velocity for affected asteroids. The approach data do not provide a sufficiently precise time boundary to remove this limitation.
 
 ---
 
 ## 4. Baselines and Evaluation Design
 
-> **PENDING (Rana, PR #14).** The two baselines (at least a constant / base-rate model and one simple model), the
-> train/test split and why it fits the prediction time, the grouped cross-validation used for tuning, and the
-> one-time use of the test set.
+Three baselines were used to assess whether the full feature set adds predictive value:
 
-**Metrics.** With a 28.1% base rate, accuracy is misleading (always "not hazardous" scores 71.9%). The report
-uses precision, recall and F1 for the positive class, and PR-AUC (average precision). A model with no information
-has PR-AUC equal to the base rate, **0.281**.
+1. **Majority class:** Always predicts non-hazardous. This establishes the accuracy and PR-AUC of a constant classifier.
+2. **Stratified dummy:** Predicts classes according to the training class distribution. This provides a simple reference that accounts for class imbalance.
+3. **Orbit-class-only model:** An L2-regularized Logistic Regression using only `orbit_class`. This tests whether the remaining numerical orbit and historical-approach features add information beyond orbit class.
+
+### Split
+
+The dataset contains 3,473 resolved asteroids, with one row per asteroid. A stratified 80/20 train/test split was created using random seed 42. This produces 2,778 training rows and 695 test rows. Since each asteroid appears only once, the test partition holds out entire asteroid entities rather than additional observations of entities already in training.
+
+The split is from a single data snapshot, not a future-time or rolling-origin evaluation. The test partition was also inspected during earlier candidate-model experiments. Therefore, although the final script reports the selected model's test metrics, this partition cannot be described as a completely untouched final test set. This limits the strength of the generalization claim.
+
+### Development and tuning
+
+Model settings were selected using 5-fold stratified cross-validation on the training partition only. Average precision (PR-AUC) was the primary selection metric. The classification threshold was selected separately using training-only out-of-fold predictions.
+
+### Metrics
+
+With a positive-class rate of 28.1%, accuracy alone is misleading: the majority-class baseline achieves 71.8% accuracy while detecting no hazardous asteroids.
+
+PR-AUC is the primary metric because it evaluates precision-recall performance for the positive class. Precision, recall and F1 are also reported to show the trade-off at the selected threshold. The no-skill PR-AUC reference is approximately 0.281.
 
 ---
 
 ## 5. Models and Tuning
 
-> **PENDING (Rana, PR #14).** Model, preprocessing pipeline, the settings searched, how they were chosen (on the
-> training data only) and the chosen values.
+The selected model is an L2-regularized Logistic Regression implemented inside a scikit-learn Pipeline.
+
+### Input features
+
+- Numeric: `eccentricity`, `inclination_deg`, `semi_major_axis_au`, `perihelion_au`, `n_earth_past`, `mean_earth_velocity_past_km_s`.
+- Categorical: `orbit_class`.
+
+### Preprocessing pipeline
+
+- Numeric missing values are imputed with the median.
+- Missing-value indicators are added for numeric features.
+- Numeric features are standardized using `StandardScaler`.
+- Missing categorical values are imputed using the most frequent value.
+- `orbit_class` is one-hot encoded with unknown categories ignored.
+
+All preprocessing steps are inside the Pipeline. Their statistics are fitted within the training folds during cross-validation and on the training partition for the final model. No preprocessing statistic is fitted on test rows.
+
+### Hyperparameter selection
+
+A 5-fold stratified `GridSearchCV` searched the following settings:
+
+- `classifier__alpha`: 0.01, 0.1, 1, 10, 33.333333
+- `classifier__class_weight`: `None`, `balanced`
+
+Average precision (PR-AUC) was used to select the settings. The selected configuration was:
+
+- `alpha = 0.1`
+- `class_weight = None`
+- Best cross-validation PR-AUC = **0.4789**
+
+The decision threshold was selected using balanced accuracy on training-only out-of-fold predictions. The resulting threshold was **0.2143957**. It was not selected using test labels.
+
+The orbit-class-only baseline uses the same general Logistic Regression approach but receives only `orbit_class`. The majority-class and stratified baselines are implemented with `DummyClassifier`.
+
+No rolling-origin evaluation was performed. The cross-validation and threshold-selection procedures use training data only.
 
 ---
 
 ## 6. Diagnosis
 
-> **PENDING (Rana, PR #14).** Train error vs test error (over- or under-fitting), errors by orbit class, the
-> threshold.
+The full model achieved a training PR-AUC of 0.479 and a test PR-AUC of 0.422. The decrease of approximately 0.058 indicates that performance is lower on held-out entities than on the training data. This is consistent with some generalization gap, although the test set's previous use in model experiments limits how confidently this gap can be interpreted.
+
+At the selected threshold of 0.2144, training recall was 0.924 and test recall was 0.949. Test precision was 0.383, meaning that many asteroids flagged by the model were not hazardous according to the target label.
+
+### Test confusion matrix
+
+| | Predicted non-hazardous | Predicted hazardous |
+|---|---:|---:|
+| Actual non-hazardous | 199 | 300 |
+| Actual hazardous | 10 | 186 |
+
+The model detected 186 of 196 hazardous asteroids in the test partition, but also produced 300 false positives. This reflects the low decision threshold and the emphasis on recall.
+
+The orbit-class-only baseline achieved a test PR-AUC of 0.389, compared with 0.422 for the full model. This suggests that the numerical orbit and historical-approach features add some predictive information beyond orbit class alone.
+
+The available results do not establish that the model is severely overfitting. They show a moderate reduction in PR-AUC from training to test, high recall, and a substantial false-positive count. Further diagnosis by orbit class and additional independent or temporal validation would be needed to identify the main source of errors.
 
 ---
 
 ## 7. Ceiling
 
-How good can any model be with these features? The label is a fixed rule on two numbers the model may not use,
-so the best possible scores without them can be measured directly. Each line is a perfect rule that knows only
-what is in its name, on the 3,473 asteroids:
+How good can any model be with these features? The label is a fixed rule on two numbers the model may not use, so the best possible scores without them can be measured directly. Each line is a perfect rule that knows only what is in its name, on the 3,473 asteroids.
 
 | A perfect rule that knows | Precision | Recall | F1 | Errors |
 |---|---:|---:|---:|---|
 | H and MOID (NASA's rule) | 1.000 | 0.987 | **0.993** | 13 hazardous that break the rule (`label_rule_mismatch`, M3) |
 | MOID only | 0.665 | 1.000 | **0.799** | 492 asteroids that pass close but are small (H > 22) |
 | H only | 0.342 | 0.987 | 0.508 | 1,853 large asteroids whose orbit never comes within 0.05 AU |
-| nothing (constant at the base rate) | — | — | PR-AUC 0.281 | |
+| Nothing (constant at the base rate) | — | — | PR-AUC 0.281 | — |
 
-**What this means for M7.** Our features describe the orbit's shape, not its size, so they can at best stand in
-for MOID; even a perfect stand-in would stop near **F1 0.80**, because about a third of the close-passing
-asteroids are non-hazardous only for being small. A model that comes close to 0.80 has learned most of what orbit
-shape can say; a model that goes clearly above it is a sign of leakage (a size or MOID proxy) and must be checked.
+### What this means for M7
 
-**Rare event or not.** The task brief treats hazard as a rare event. Here it is not: 28.1% of the population, with
-**977 independent positive asteroids** (each asteroid is one row). The positive count is large enough for stable
-precision and recall; the uncertainty in section 9 is about resampling asteroids, not about a handful of events.
+Our features describe the orbit's shape, not its size, so they can at best stand in for MOID. Even a perfect stand-in would stop near F1 0.80, because many close-passing asteroids are non-hazardous only because they are small.
 
-```sql
--- the "MOID only" line; replace the condition for the others
-SELECT SUM(moid_au <= 0.05 AND hazardous) AS tp, SUM(moid_au <= 0.05 AND NOT hazardous) AS fp,
-       SUM(moid_au > 0.05 AND hazardous) AS fn
-FROM serving_asteroid WHERE has_orbit = 1 AND is_covered = 1 AND hazardous IS NOT NULL;
-```
+A model that comes close to 0.80 has learned most of what orbit shape can say. A model that goes clearly above it may indicate leakage through a size or MOID proxy and must be investigated.
+
+### Rare event or not
+
+The task brief treats hazard as a rare event. Here it is not extremely rare: 28.1% of the population, with 977 independent positive asteroids (each asteroid is one row). The positive count is large enough to support a meaningful precision-recall analysis. The uncertainty analysis in section 9 resamples asteroids, not approaches.
 
 ---
 
 ## 8. Results
 
-> **PENDING (Rana, PR #14).** Test-set metrics of both baselines and the model, side by side, measured once.
+The following results come from pipeline run `637498ae`, using 3,473 rows from the training table. The primary evaluation metric is PR-AUC (average precision). Precision, recall and F1 are also included to show classification performance at the selected threshold.
+
+| Model | Test PR-AUC | Precision | Recall | F1 |
+|---|---:|---:|---:|---:|
+| Majority-class baseline | 0.2820 | 0.0000 | 0.0000 | 0.0000 |
+| Stratified baseline | 0.2880 | 0.3021 | 0.2959 | 0.2990 |
+| Orbit-class-only baseline | 0.3888 | 0.3956 | 0.8316 | 0.5362 |
+| Full L2 Logistic Regression | **0.4215** | 0.3827 | **0.9490** | 0.5455 |
+
+The full model achieved the highest PR-AUC among the evaluated baselines and the selected model. Its PR-AUC was approximately 0.033 higher than the orbit-class-only baseline. The full model also achieved higher recall, while its precision was slightly lower.
+
+The selected threshold was 0.2143957. On the test partition, the model correctly identified 186 of 196 hazardous asteroids, while producing 300 false positives.
+
+The test results should be interpreted with the evaluation limitation described in section 4: the same held-out partition was inspected in earlier candidate-model experiments. They are therefore not evidence from a completely untouched final test.
+
+### Full model test metrics
+
+| Metric | Value |
+|---|---:|
+| Accuracy | 0.5540 |
+| Balanced accuracy | 0.6739 |
+| Precision | 0.3827 |
+| Recall | 0.9490 |
+| F1 | 0.5455 |
+| ROC-AUC | 0.7146 |
+| PR-AUC | 0.4215 |
+| Threshold | 0.2144 |
+
+The confusion matrix is shown in section 6.
 
 ---
 
 ## 9. Uncertainty
 
-`src/uncertainty.py` runs a **paired bootstrap** on the test set: it draws the test asteroids with replacement
-2,000 times (seed 7), scores the model and the best baseline on **the same** draw, and reports the 95% percentile
-interval of the difference for PR-AUC, F1, precision and recall, with the share of draws in which the model is not
-better. The independent unit is the asteroid: the training table has one row per resolved asteroid, and the script
-stops if an `asteroid_key` repeats.
+A paired bootstrap with 2,000 resamples was performed to compare the full L2 Logistic Regression model against the orbit-class-only baseline. The resampling unit was `asteroid_key`, because the training table contains one row per resolved asteroid and each asteroid is an independent prediction unit in this evaluation.
 
-```bash
-python src/uncertainty.py --predictions models/<name>_test_predictions.csv --model <name> --baseline <best_baseline> \
-                          --out models/<name>_uncertainty.json
-python src/uncertainty.py --self-test     # equal models: interval contains 0; informative vs constant: above 0
-```
+The bootstrap calculates both models' scores on the same resampled asteroids and then calculates the difference (full model minus baseline).
 
-> **PENDING (Rana's test predictions).** The interval and its reading.
+| Metric | Difference | 95% interval |
+|---|---:|---:|
+| PR-AUC | +0.0327 | [0.0004, 0.0843] |
+| F1 | +0.0093 | [-0.0151, 0.0342] |
+| Precision | -0.0129 | [-0.0311, 0.0050] |
+| Recall | +0.1173 | [0.0734, 0.1659] |
+
+The PR-AUC difference is positive, but its lower confidence bound is close to zero. The F1 and precision intervals include zero, so the bootstrap does not establish a clear improvement in those metrics. The recall interval is entirely positive, indicating a more consistent recall improvement over the orbit-class-only baseline.
+
+These intervals describe uncertainty conditional on this particular held-out snapshot split. They do not establish performance on a future-time sample or on the entire near-Earth asteroid population. The previous inspection of the test partition also limits the strength of the comparison.
 
 ---
 
 ## 10. Model Card
 
-> **PENDING.** `models/<name>.json`: target, unit, prediction time, `built_from_run_id`, training and test sizes
-> and dates, features, settings and how they were chosen, baseline and model metrics, the bootstrap interval.
+The pipeline generated the model card at `models/asteroid_hazard_classifier.json`.
+
+### Key fields
+
+- **Model file:** `models/asteroid_hazard_classifier.joblib`
+- **Model card:** `models/asteroid_hazard_classifier.json`
+- **Built from run:** `637498ae`
+- **Target:** `hazardous`
+- **Unit:** One resolved asteroid
+- **Prediction time:** `2026-12-21T13:11Z`
+- **Training rows:** 2,778
+- **Test rows:** 695
+- **Features:** Six numeric features and one categorical feature (`orbit_class`)
+- **Model:** L2-regularized Logistic Regression
+- **Selected settings:** `alpha = 0.1`, `class_weight = None`
+- **Settings selection:** 5-fold stratified cross-validation using average precision on training rows
+- **Threshold:** 0.2143957, selected using training-only out-of-fold predictions and balanced accuracy
+- **Primary test metric:** PR-AUC = 0.4215
+- **Paired uncertainty:** 2,000-resample bootstrap comparing the full model with the orbit-class-only baseline
+
+The JSON model card contains the complete feature list, fitted preprocessing details, baseline metrics, training and test metrics, bootstrap intervals and known limitations. It is generated by `train_model.py` and should be treated as the source of truth for reported model results.
+
+### Pipeline validation
+
+The latest pipeline validation completed with:
+
+- 14 PASS
+- 1 WARN
+- 0 STOP
+- 2 INFO
+
+The warning concerns data freshness: the newest retrieved source record was approximately 335 hours older than the pipeline run, exceeding the 36-hour freshness limit. The model was trained successfully, but its input data should not be described as freshly retrieved.
 
 ---
 
 ## 11. What Would Change the Answer
 
-- **A size measurement that is not H.** The ceiling (section 7) is set by size. Any feature carrying size, such as
-  an albedo or radar diameter, would raise it, and would need the same leakage check as H.
-- **The two missing orbit angles.** With the longitude of the ascending node and the argument of perihelion MOID
-  can be computed from the orbit; the model would then be relearning the rule. Adding them is a leakage decision,
-  not a feature improvement.
-- **A different population.** The 3,473 asteroids are NASA's first 250 browse pages plus covered feed asteroids,
-  not all near-Earth asteroids (M4, design.md section 6). Small, faint asteroids are under-represented, and they
-  are the ones that are non-hazardous for being small, so the base rate and the precision would change on a full
-  catalogue.
-- **The coverage rule.** Only asteroids with at least 3 listed Earth approaches are modelled. Lowering it to 1 adds
-  651 asteroids with an orbit and only 1 or 2 listed passes, of which 43 (6.6%) are hazardous: the base rate would
-  fall from 28.1% to 24.7% (1,020 of 4,124), and these are exactly the asteroids the approach features say least about.
-  (Feed-only asteroids stay out either way: they have no orbit row.)
-- **Label revisions.** All attributes are type 1 (design.md section 3): if NASA revises an orbit or H, the
-  label can change. Between 2026-11-29 and 12-07, 280 orbits and 13 MOIDs changed, no label did.
-- **The 13 rule mismatches.** NASA's label disagrees with its own rule for 13 asteroids; they cap even a perfect
-  rule at recall 0.987, and they are worth a look in the error analysis.
+- **A size measurement that is not H.** The ceiling in section 7 is set by size. Any feature carrying size information, such as albedo or radar-derived diameter, could raise the ceiling. Such a feature would require the same leakage audit as H.
+- **The two missing orbit angles.** With the longitude of the ascending node and the argument of perihelion, MOID can be computed from the orbit. Adding these fields would allow the model to reconstruct part of the label rule. This is a leakage decision, not simply a feature improvement.
+- **A different population.** The 3,473 asteroids are NASA's first 250 browse pages plus covered feed asteroids, not all near-Earth asteroids. Small, faint asteroids may be under-represented, which could change the base rate and precision on a full catalogue.
+- **The coverage rule.** Only asteroids with at least 3 listed Earth approaches are modelled. Lowering this requirement would add asteroids with an orbit but only 1 or 2 listed passes. These asteroids may provide less information for the historical-approach features.
+- **Label revisions.** NASA may revise an orbit or H value, which can change the target label. Predictions based on older catalogue versions may therefore become outdated.
+- **The 13 rule mismatches.** NASA's label disagrees with its own H/MOID rule for 13 asteroids. These mismatches limit the recall of a perfect rule and deserve further investigation.
 
 ### When not to trust the model
 
-The numbers in brackets are from a trial run of `train_model.py` (PR #14) on the 2026-12-07 data and will be
-replaced by the final run.
+The following limitations apply to the model produced by pipeline run `637498ae`.
 
-- **When H and MOID are known.** Then NASA's rule answers the question exactly (F1 0.993, section 7). The model is
-  for asteroids whose size and MOID are not yet well measured, never a substitute for the rule.
-- **As an impact forecast.** "Potentially hazardous" is a screening label for close-passing, large asteroids. It
-  says nothing about the probability of an impact, and neither does the model.
-- **As a statement about size.** The features carry no size information: close-passing small asteroids are exactly the
-  ones they cannot tell apart from hazardous ones (section 7). A high score must not be read as "large". (Section 6
-  will check how many of the model's false alarms are small, H > 22.)
-- **A single flag as a decision.** The threshold is chosen for F1 on the training data and sits low (0.19): almost
-  every hazardous asteroid is flagged (recall 0.96), but most flagged asteroids are not hazardous (precision 0.38).
-  It is a triage list to check, not a verdict.
-- **Outside the training population.** Asteroids with fewer than 3 listed Earth approaches, without an orbit row
-  (feed-only), or from an orbit class with almost no examples: the Atira class (`IEO`) has 5 asteroids, 2 of them
-  hazardous, so a score for an Atira asteroid rests on almost nothing.
-- **On another catalogue.** The probabilities reflect this sample's 28.1% base rate. On a full near-Earth catalogue,
-  with many more small asteroids, the base rate is lower and the same score means a lower chance; the model would
-  have to be recalibrated, and section 7's ceiling measured again.
-- **After the orbits are revised.** Attributes are type 1: a new orbit solution replaces the old one (280 asteroids in
-  8 days). Scores computed before a revision are not comparable with scores after it.
-- **If a new feature lifts F1 clearly above about 0.80.** That is above what orbit shape can explain (section 7) and
-  points to a size or MOID proxy; check the feature for leakage before believing the gain.
+- **When H and MOID are known.** NASA's rule answers the question directly (F1 0.993, section 7). This model is intended for triage when size and MOID are not yet well measured; it is not a replacement for the rule.
+- **As an impact forecast.** "Potentially hazardous" is a screening label for close-passing, large asteroids. It does not represent the probability of an impact, and neither does the model.
+- **As a statement about size.** The features do not directly include asteroid size. Close-passing small asteroids can therefore be flagged even though they are not hazardous according to the target label. A high model score must not be interpreted as evidence that an asteroid is large.
+- **A single flag as a decision.** The threshold is selected for balanced accuracy on training-only out-of-fold predictions and is 0.2144. At this threshold, test recall is 0.949 and precision is 0.383. The model detects most hazardous asteroids but produces many false positives. Its output should be used as a triage signal, not a verdict.
+- **Outside the training population.** Asteroids with fewer than 3 listed Earth approaches, without an orbit row (feed-only), or from an orbit class with very few examples are outside the model's reliable coverage. The Atira class (`IEO`) has only 5 asteroids, 2 of them hazardous.
+- **On another catalogue.** The model was trained on a population with a 28.1% hazardous base rate. A different catalogue may have a different base rate and feature distribution. Its probabilities and threshold should not be assumed to transfer without validation and possible recalibration.
+- **After the orbits are revised.** Orbit attributes can change when NASA publishes a new orbit solution. Predictions made before and after such revisions may not be directly comparable.
+- **If a new feature lifts F1 clearly above about 0.80.** This exceeds the approximate ceiling suggested by the MOID-only rule in section 7. Such an improvement should trigger a leakage audit for size or MOID proxies before being accepted.
