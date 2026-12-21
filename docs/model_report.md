@@ -39,11 +39,13 @@
 
 **Pipeline run:** `637498ae`, with run time `2026-12-21T13:11Z`.
 
+**Additional population detail:** The 2026-12-07 raw data contains 3,473 asteroids and 977 hazardous asteroids (28.1%). By orbit class: APO 1,996 (813 hazardous), AMO 1,091 (56), ATE 381 (106), IEO 5 (2). Burak's first build on the 2026-10-17 raw data had 3,472 rows and 978 hazardous; every section of this report uses the 2026-12-07 data.
+
 **Where it sits in the pipeline:**
 
 `ingest → load → clean → build_serving → build_training → validate → train_model`
 
-`build_training` is a separate pipeline step. It creates the training table and performs reconciliation checks. The training table is validated before model training begins.
+`build_training` is a separate pipeline step. It creates the training table and performs reconciliation checks. The training table is validated before model training begins. It is logged in `pipeline_run` with its SUMMARY line.
 
 **Prediction time:** The pipeline's run time (`--run-time`), using the same clock across pipeline steps. This is the moment at which the NASA record has been retrieved and a triage score would be computed. Every row stores this value in `prediction_time`.
 
@@ -61,7 +63,7 @@
 | `n_earth_past` | `approach_clean`, Earth approaches, quality `ok` + `unusual_*`, `timing_flag = 'past'` | Approaches dated on or before `approaches_until` = date(`prediction_time`); newest one used: `last_approach_at` |
 | `mean_earth_velocity_past_km_s` | Same past approaches | Same; NULL for 34 asteroids with no past approach, imputed by the model pipeline |
 
-Approaches use day granularity, following the M5 timing rule. An approach on the run day counts as past, even if it occurred later that day. This can create a small same-day timing limitation, discussed in section 3.
+Approaches use day granularity, following the M5 timing rule. An approach on the run day counts as past, even if it occurred later that day. This can create a small same-day timing limitation, discussed in section 3. In run `e7f30a07`, no asteroid has an approach on the run day; the newest is `2026-12-20T14:04Z`.
 
 The table contains the features that passed the leakage audit. The model uses six numeric features and one categorical feature, as listed in section 5.
 
@@ -79,6 +81,10 @@ The following fields are excluded:
 
 The training table is built transactionally. The process drops and recreates `training_asteroid`, inserts the selected rows, and performs reconciliation checks within a transaction. If a check fails, the transaction rolls back and the previous table remains available.
 
+The transaction uses `DROP TABLE IF EXISTS training_asteroid`, `CREATE TABLE ... STRICT`, `INSERT ... SELECT`, and two reconciliation checks: rows equal modellable serving rows, and hazardous rows equal modellable hazardous serving rows. These operations run between one `BEGIN` and one `COMMIT`. Any error rolls back and exits with code 1.
+
+The rollback behaviour was tested by forcing a reconciliation failure. The process exited with code 1 and reported `STATUS: FAILED (rolled back)`, while the previous table retained its rows.
+
 The run time is passed as a named SQL parameter rather than formatted into the SQL string. Rebuilding with the same run time and raw data is expected to produce the same table.
 
 ### STOP checks
@@ -92,13 +98,15 @@ The run time is passed as a named SQL parameter rather than formatted into the S
 | Training one row per asteroid | An `asteroid_key` or `source_id` appears more than once |
 | Training table present | `training_asteroid` is missing |
 
-`python src/validate.py --self-test` tests the validation checks using a copy of the database. The reported self-test result was 12/12 passed.
+`python src/validate.py --self-test` tests the validation checks using a copy of the database. The reported self-test result was **12/12 passed**. The 12 tests include the earlier checks and three additional cases: a flipped target, an orbit determined after prediction time, and a duplicated asteroid.
 
 ### STOP drill
 
 The `PIPELINE_DRILL=training_future_approaches` drill makes `build_training` count all listed Earth approaches, including NASA's future predictions, as historical approaches. The build can complete, but `validate.py` must detect the incorrect feature values and stop the pipeline.
 
 The recorded drill produced a STOP result: 3,330 approach features used an approach after `approaches_until`, and 3,330 `n_earth_past` values did not match the serving layer's historical counts. The validation script exited with code 1, and `train_model.py` did not run.
+
+Repeated on 2026-12-21 on the 2026-12-07 data (`--skip-ingest`): the same STOP with the same 3,330 rows. The result was `SUMMARY pass=13 warn=1 stop=1 info=2 status=STOP`. The warning concerned data freshness because no new download occurred and the raw files were 335 hours old. The pipeline failed at `src/validate.py` with exit code 1 in run `9ef41c5d`. The normal run immediately afterwards, `e7f30a07`, completed successfully.
 
 ---
 
@@ -109,12 +117,12 @@ A feature leaks if it is not known at prediction time or if it carries the targe
 | Candidate | Source | Known at prediction time? | Relation to the label | Verdict |
 |---|---|---|---|---|
 | `absolute_magnitude_h` | `asteroid_clean` | Yes | Defines the label (H ≤ 22) | Excluded |
-| `moid_au` | `orbit_clean` | Yes | Defines the label (MOID ≤ 0.05 AU) | Excluded |
+| `moid_au` | `orbit_clean` | Yes | Defines the label (MOID ≤ 0.05 AU): 66.5% hazardous at ≤ 0.05 AU, 0.0% above | Excluded |
 | Estimated diameter | Raw data | Yes | Computed from H | Excluded |
-| `closest_earth_km` | Approaches | Yes | Bounded by MOID and acts as a MOID proxy | Excluded |
-| `closest_earth_ok_km`, `closest_earth_past_km` | Approaches | Yes | Related to MOID | Excluded |
-| `listing_limit_au` | Derived from the farthest listed pass | Yes | NASA's undocumented listing cut-off may follow MOID or size | Excluded |
-| `is_sentry_object` | `asteroids` | Yes | Downstream NASA impact-monitoring assessment | Excluded |
+| `closest_earth_km` | Approaches | Yes | Bounded by MOID and acts as a MOID proxy; 60.5% hazardous when ≤ 0.05 AU, 10.1% above | Excluded |
+| `closest_earth_ok_km`, `closest_earth_past_km`, `farthest_earth_km` | Approaches | Yes | Related to MOID | Excluded |
+| `listing_limit_au` | Derived from the farthest listed pass | Yes | NASA's undocumented listing cut-off may follow MOID or size; 39.7% hazardous on the 0.2 AU list, 18.8% on the 0.5 AU list | Excluded |
+| `is_sentry_object` | `asteroids` | Yes | Downstream NASA impact-monitoring assessment; all 35 Sentry asteroids in the population are non-hazardous | Excluded |
 | `n_earth`, `n_earth_predicted` | Approaches | No | Include predicted future passes | Excluded |
 | `n_earth_past` | Past approaches only | Yes, by construction | May carry some MOID-related signal through historical listing behaviour | Included |
 | `eccentricity`, `inclination_deg`, `semi_major_axis_au`, `perihelion_au`, `orbit_class` | `orbit_clean` | Yes | Describe orbit shape; do not independently reconstruct MOID without additional orbit angles | Included |
