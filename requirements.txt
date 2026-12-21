@@ -1,3 +1,4 @@
+
 requests
 python-dotenv
 pandas
@@ -5,6 +6,5 @@ matplotlib
 ipykernel
 numpy
 nbconvert
-
 scikit-learn
 joblib
